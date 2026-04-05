@@ -1,3 +1,4 @@
+`include "RISCV_Def.v"
 module Top (
     input clk,
     input rst
@@ -25,6 +26,9 @@ module Top (
     wire [31:0] next_pc_logic;
     wire [1:0] ID_ALUOp;
     wire [1:0] ForwardA_wire, ForwardB_wire;
+    wire ID_Jump;
+    wire EX_Jump, MEM_Jump, WB_Jump;
+    wire [31:0] MEM_pc, WB_pc;
 
 wire [31:0] ALU_A_in = (ForwardA_wire == 2'b10) ? MEM_alu_result :
                        (ForwardA_wire == 2'b01) ? WB_final_data  :
@@ -38,7 +42,7 @@ wire [31:0]  ALU_B_in = (EX_ALUSrc) ? EX_imm : forward_rs2_val;
 
 wire [2:0] EX_Funct3;
 wire flush = (rst) ? 1'b0 : (EX_Branch === 1'b1 && Taken_branch === 1'b1);
-    assign ID_ALUCtrl = (ID_Branch) ? `ALU_SUB :  // IF IT'S A BRANCH, SUBTRACT. PERIOD.
+    assign ID_ALUCtrl = (ID_Branch) ? `ALU_SUB :  
                     (ID_ALUOp == 2'b00) ? `ALU_ADD :
                     (ID_ALUOp == 2'b10) ? (
                         (ID_instr[14:12] == 3'b000) ? (ID_instr[30] ? `ALU_SUB : `ALU_ADD) : 
@@ -66,9 +70,10 @@ wire flush = (rst) ? 1'b0 : (EX_Branch === 1'b1 && Taken_branch === 1'b1);
         (EX_Funct3 == 3'b101) ? (!EX_alu_result[31]) : // BGE
         1'b0 ) : 1'b0;
 
-    wire pipeline_flush = Taken_branch || rst;
-    
-assign next_pc_logic = (Taken_branch) ? (EX_pc + EX_imm) : (IF_pc + 4);
+wire pipeline_flush = Taken_branch || ID_Jump || rst;    
+assign next_pc_logic = (Taken_branch) ? (EX_pc + EX_imm) : 
+                       (ID_Jump)      ? (ID_pc + ID_imm) : 
+                                        (IF_pc + 4);
 wire lw_stall = (EX_MemRead === 1'b1) && ((EX_rd_addr == ID_instr[19:15]) || (EX_rd_addr == ID_instr[24:20]));
 wire ID_EX_flush = flush || lw_stall;
     PC pc_inst ( .clk(clk), .rst(rst), .next_pc(next_pc_logic), .pc(IF_pc), .stall( lw_stall ) );
@@ -92,7 +97,7 @@ wire ID_EX_flush = flush || lw_stall;
     Control_unit control_unit_inst (
         .opcode(ID_instr[6:0]), 
         .RegWrite(ID_RegWrite), .ALUSrc(ID_ALUSrc), .MemRead(ID_MemRead), .MemWrite(ID_MemWrite), .MemtoReg(ID_MemtoReg), .Branch(ID_Branch),
-        .ALUOp( ID_ALUOp)
+        .ALUOp( ID_ALUOp), .Jump(ID_Jump)
     );
 
     ID_EX_Reg id_ex_reg (
@@ -100,10 +105,10 @@ wire ID_EX_flush = flush || lw_stall;
         .Rs1_addr_in(ID_instr[19:15]), .Rs2_addr_in(ID_instr[24:20]),
         .PC_in(ID_pc), .Rs1_data_in(ID_rs1_data), .Rs2_data_in(ID_rs2_data), .Imm_in(ID_imm), .Rd_addr_in(ID_instr[11:7]),
         .AluCtrl_in(ID_ALUCtrl), .Alusrc_in(ID_ALUSrc), .RegWrite_in(ID_RegWrite), .MemRead_in(ID_MemRead), .MemWrite_in(ID_MemWrite), .MemtoReg_in(ID_MemtoReg), .Branch_in(ID_Branch),
-        .Rs1_addr_out(EX_rs1_addr), .Rs2_addr_out(EX_rs2_addr),
+        .Rs1_addr_out(EX_rs1_addr), .Rs2_addr_out(EX_rs2_addr),.Jump_in(ID_Jump),
         .PC_out(EX_pc), .Rs1_data_out(EX_rs1_data), .Rs2_data_out(EX_rs2_data), .Imm_out(EX_imm),   .Rd_addr_out(EX_rd_addr),
         .AluCtrl_out(EX_ALUCtrl), .Alusrc_out(EX_ALUSrc), .RegWrite_out(EX_RegWrite), .MemRead_out(EX_MemRead), .MemWrite_out(EX_MemWrite), .MemtoReg_out(EX_MemtoReg), .Branch_out(EX_Branch),
-        .Funct3_in(ID_instr[14:12]), .Funct3_out(EX_Funct3)
+        .Funct3_in(ID_instr[14:12]), .Funct3_out(EX_Funct3), .Jump_out(EX_Jump)
     );
 
 
@@ -114,10 +119,12 @@ wire ID_EX_flush = flush || lw_stall;
 
     EX_MEM_Reg ex_mem_reg (
         .clk(clk), .rst(rst), .flush( 1'b0 ), .stall( 1'b0 ),
-        .Alu_result_in(EX_alu_result), .Rs2_data_in(forward_rs2_val), .Rd_addr_in(EX_rd_addr),
+        .Alu_result_in(EX_alu_result), .Rs2_data_in(forward_rs2_val), .Rd_addr_in(EX_rd_addr), .Pc_in(EX_pc),
         .RegWrite_in(EX_RegWrite), .MemRead_in(EX_MemRead), .MemWrite_in(EX_MemWrite), .MemtoReg_in(EX_MemtoReg),
-        .Alu_result_out(MEM_alu_result), .Rs2_data_out(MEM_rs2_data), .Rd_addr_out(MEM_rd_addr),
-        .RegWrite_out(MEM_RegWrite), .MemRead_out(MEM_MemRead), .MemWrite_out(MEM_MemWrite), .MemtoReg_out(MEM_MemtoReg)
+        .Jump_in(EX_Jump),
+        .Alu_result_out(MEM_alu_result), .Rs2_data_out(MEM_rs2_data), .Rd_addr_out(MEM_rd_addr), .Pc_out(MEM_pc),
+        .RegWrite_out(MEM_RegWrite), .MemRead_out(MEM_MemRead), .MemWrite_out(MEM_MemWrite), .MemtoReg_out(MEM_MemtoReg),
+        .Jump_out(MEM_Jump)
     );
 
     DataMem dmem_inst (
@@ -129,9 +136,11 @@ wire ID_EX_flush = flush || lw_stall;
     MEM_WB_Reg mem_wb_reg (
         .clk(clk), .rst(rst), .flush( 1'b0 ), .stall( 1'b0 ),
         .Rd_data_in(MEM_read_data), .Alu_result_in(MEM_alu_result), .Rd_addr_in(MEM_rd_addr),
-        .RegWrite_in(MEM_RegWrite), .MemtoReg_in(MEM_MemtoReg),
+        .RegWrite_in(MEM_RegWrite), .MemtoReg_in(MEM_MemtoReg), .Pc_in(MEM_pc),
+        .Jump_in(MEM_Jump),
         .Rd_data_out(WB_read_data), .Alu_result_out(WB_alu_result), .Rd_addr_out(WB_rd_addr),
-        .RegWrite_out(WB_RegWrite), .MemtoReg_out(WB_MemtoReg)
+        .RegWrite_out(WB_RegWrite), .MemtoReg_out(WB_MemtoReg), .Pc_out(WB_pc),
+        .Jump_out(WB_Jump)
     );
 
     ForwardingUnit forwarding_unit_inst (
@@ -142,5 +151,7 @@ wire ID_EX_flush = flush || lw_stall;
     );
 
 
-    assign WB_final_data = (WB_MemtoReg) ? WB_read_data : WB_alu_result;
+    assign WB_final_data = (WB_Jump)      ? (WB_pc + 4) : 
+                       (WB_MemtoReg)  ? WB_read_data : 
+                                        WB_alu_result;
 endmodule

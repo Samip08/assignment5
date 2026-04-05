@@ -11,14 +11,11 @@ module RegFile(
     reg [31:0] registers [0:31];
     integer i;
 
-    assign rs1_data = ((^rs1_addr === 1'bx) || (rs1_addr == 5'b0)) ? 32'b0 : registers[rs1_addr];
-    assign rs2_data = ((^rs2_addr === 1'bx) || (rs2_addr == 5'b0)) ? 32'b0 : registers[rs2_addr];
-
-    initial begin
-        for (i = 0; i < 32; i = i + 1) begin
-            registers[i] = 32'b0;
-        end
-    end
+    assign rs1_data = (rs1_addr == 5'b0 || (^rs1_addr === 1'bx)) ? 32'b0 : 
+                      (RegWrite && (rd_addr == rs1_addr)) ? write_data : registers[rs1_addr];
+    
+    assign rs2_data = (rs2_addr == 5'b0 || (^rs2_addr === 1'bx)) ? 32'b0 : 
+                      (RegWrite && (rd_addr == rs2_addr)) ? write_data : registers[rs2_addr];
 
     always @(posedge clk or posedge rst) begin
         if (rst) begin

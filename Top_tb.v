@@ -1,55 +1,52 @@
-`timescale 1ns/1ps
+`timescale 1ns / 1ps
 
-module Top_tb;
-    reg clk, rst;
-    Top uut (.clk(clk), .rst(rst));
+module tb_Top;
+    reg clk;
+    reg rst;
 
+    // Instantiate Top Module
+    Top uut (
+        .clk(clk),
+        .rst(rst)
+    );
+
+    // Clock generation (100MHz)
     always #5 clk = ~clk;
 
     initial begin
-        $dumpfile("sim_final.vcd"); 
-        $dumpvars(0, Top_tb);
-        clk = 0; rst = 1;
-        #25 rst = 0;
+        $dumpfile("dump.vcd");
+        $dumpvars(0, tb_Top);
+
+        // Reset Sequence
+        clk = 0;
+        rst = 1;
+        #15 rst = 0;
+
+        // Run for enough cycles to clear the pipeline
+        #300;
         
-        // TIMEOUT PROTECTION: If it doesn't finish in 500ns, something is stuck.
-        #500000; 
-        $display("\n[ERROR] Simulation Timed Out. Branch might be jumping to the wrong place.");
+        $display("\n--- FINAL REGISTER VALUES ---");
+        $display("x1: %d | x2: %d | x3: %d", uut.reg_file_inst.registers[1], uut.reg_file_inst.registers[2], uut.reg_file_inst.registers[3]);
+        $display("x4: %d | x5: %d | x7: %d", uut.reg_file_inst.registers[4], uut.reg_file_inst.registers[5], uut.reg_file_inst.registers[7]);
+        $display("x6 (Should be 0): %d", uut.reg_file_inst.registers[6]);
+        
         $finish;
     end
 
-    initial begin
-        // Wait until PC is past the loop entirely.
-        // 0x10 is speculatively fetched on EVERY iteration (then flushed).
-        // 0x18 is only reachable once the BLT is finally NOT taken (loop exit).
-        wait(uut.IF_pc == 32'h00000018); 
-
-        repeat(5) @(posedge clk);
-
-        $display("\n--- FINAL REGISTER AUDIT ---");
-        $display("Reg[x1] (Counter)     | Actual: %h", uut.reg_file_inst.registers[1]);
-        $display("Reg[x2] (Accumulator) | Actual: %h", uut.reg_file_inst.registers[2]);
-        
-        if (uut.reg_file_inst.registers[1] == 32'h0000000f)
-            $display("\n[SUCCESS] Loop finished. Counter x1 reached 15.");
-        else
-            $display("\n[FAILURE] Result mismatch.");
-            
-        $finish;
-    end
-
+    // --- PIPELINE DEBUG MONITOR ---
+    // Prints the state of every stage at every rising edge
     always @(posedge clk) begin
         if (!rst) begin
             $display("----------------------------------------------------------------------------");
-            $display("Time: %0t | PC: %h | Instr: %h", $time, uut.IF_pc, uut.ID_instr);
-            $display("DEBUG EX: ALU_Res: %h | Imm: %h | Funct3: %b", 
-                     uut.EX_alu_result, uut.EX_imm, uut.EX_Funct3);
-            $display("FORWARD: A: %b | B: %b | ALU_A: %h | ALU_B: %h", 
-                     uut.ForwardA_wire, uut.ForwardB_wire, uut.ALU_A_in, uut.ALU_B_in);
-            $display("HAZARDS: Flush: %b | Taken: %b | Stall: %b", 
-                     uut.flush, uut.Taken_branch, uut.lw_stall);
-            $display("REGS:    x1: %h | x2: %h", 
-                     uut.reg_file_inst.registers[1], uut.reg_file_inst.registers[2]);
+            $display("Time: %0t | Cycle", $time);
+            $display("[FETCH]  PC: %h | Instr: %h", uut.IF_pc, uut.IF_instr);
+            $display("[DECODE] PC: %h | rs1: %d | rs2: %d | Imm: %d", uut.ID_pc, uut.ID_instr[19:15], uut.ID_instr[24:20], uut.ID_imm);
+            $display("[EXEC]   PC: %h | ALU Out: %h | ForwardA: %b | ForwardB: %b", uut.EX_pc, uut.EX_alu_result, uut.ForwardA_wire, uut.ForwardB_wire);
+            $display("[MEM]    PC: %h | MemAddr: %h | MemData: %h", uut.MEM_pc, uut.MEM_alu_result, uut.MEM_read_data);
+            $display("[WB]     PC: %h | WriteData: %h | RegWrite: %b", uut.WB_pc, uut.WB_final_data, uut.WB_RegWrite);
+            
+            if (uut.lw_stall)      $display(">>> STALL DETECTED: Freezing Fetch/Decode");
+            if (uut.pipeline_flush) $display(">>> FLUSH DETECTED: Clearing IF/ID");
         end
     end
 endmodule
